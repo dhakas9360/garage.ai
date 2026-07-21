@@ -1,1 +1,12 @@
-vehicle-ai-advisor/
+__pycache__/
+**/__pycache__/
+*.pyc
+.venv/
+venv/
+model_checkpoints/*.pt
+data/text/*.jsonl
+data/text/*.pt
+data/text/*.json
+data/images/raw/
+.idea/
+.vscode/
