@@ -23,7 +23,7 @@ from pretrained_finetune import build_finetune_model
 CHECKPOINT_DIR = Path(__file__).parent.parent / "model_checkpoints"
 DEVICE = "cuda" if torch.cuda.is_available() else "cpu"
 
-
+# checkpoint on devices path files 
 def train_one_epoch(model, loader, optimizer, loss_fn):
     model.train()
     total_loss = 0.0
