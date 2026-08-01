@@ -98,7 +98,7 @@ def section_3_fit_a_line_with_gradient_descent():
     print(f"\nLearned w={w.item():.3f}, b={b.item():.3f}  (true values were w={true_w}, b={true_b})")
     print("The model discovered the relationship purely from noisy data + gradients.")
 
-
+# now will call the main funcitons , and increasign my learning curve
 if __name__ == "__main__":
     section_1_basic_tensors()
     section_2_autograd()
