@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>VehicleAI: what's wrong with my car?</title>
+<meta name="description" content="Describe a car problem and get the likely cause, what to do and how urgent it is.">
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<main>
+  <h1>What's wrong with your car?</h1>
+  <p>Say what you hear, see, smell or feel. You'll get the likely cause, what to do, and how urgent it is.</p>
+
+  <form id="form">
+    <label for="problem">Describe the problem</label>
+    <textarea id="problem" rows="3" maxlength="500" required placeholder="For example: grinding noise when I brake"></textarea>
+    <div class="row">
+      <button type="submit" class="primary">Find the cause</button>
+      <label class="button" id="photo-button" hidden>
+        Use a photo
+        <input type="file" id="photo" accept="image/jpeg,image/png,image/webp">
+      </label>
+    </div>
+    <p class="hint" id="photo-hint" hidden>Photos are experimental. They can only suggest dashboard warning lights, leaks and belts.</p>
+  </form>
+
+  <section id="result" aria-live="polite" tabindex="-1" hidden></section>
+
+  <footer>This is general guidance, not an inspection. If the car doesn't feel safe, don't drive it. Ask a mechanic. Nothing you send is stored.</footer>
+</main>
+<script src="/app.js"></script>
+</body>
+</html>

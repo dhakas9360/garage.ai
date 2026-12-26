@@ -1,0 +1,9 @@
+# Render Blueprint for the free plan. It sleeps after 15 minutes without visitors.
+services:
+  - type: web
+    name: vehicle-ai
+    runtime: docker
+    plan: free
+    region: singapore
+    healthCheckPath: /health
+    autoDeployTrigger: checksPass

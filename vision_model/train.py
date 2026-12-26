@@ -7,8 +7,12 @@ purely from our ~4,200 training images. The fine-tuned ResNet18 already knows
 general visual features from 1.2 million ImageNet photos, and only has to
 learn how *our* 11 classes map onto those already-useful features. Expect
 the fine-tuned model to reach higher accuracy, faster, from the same data.
+
+The website only uses the from-scratch CNN. --cnn-only skips the ResNet18 part,
+which is slower and downloads weights.
 """
 
+import argparse
 import time
 from pathlib import Path
 
@@ -72,6 +76,12 @@ def run_training(name, model, train_loader, val_loader, epochs, lr):
 
 
 def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--cnn-only", action="store_true", help="skip the ResNet18 comparison")
+    parser.add_argument("--min-accuracy", type=float, default=0.0, help="fail if the CNN's validation accuracy is lower")
+    args = parser.parse_args()
+    torch.manual_seed(0)
+
     CHECKPOINT_DIR.mkdir(exist_ok=True)
 
     # --- from-scratch CNN ---
@@ -87,6 +97,10 @@ def main():
         "mean": [0.5] * 3,
         "std": [0.5] * 3,
     }, CHECKPOINT_DIR / "cnn_scratch.pt")
+    if cnn_result["val_accuracy"] < args.min_accuracy:
+        raise SystemExit(f"CNN accuracy {cnn_result['val_accuracy']:.3f} is below {args.min_accuracy}")
+    if args.cnn_only:
+        return
 
     # --- fine-tuned ResNet18 (different input size/normalization) ---
     ft_train_loader, ft_val_loader, _ = get_dataloaders(

@@ -1,0 +1,80 @@
+name: CI
+on:
+  push:
+  pull_request:
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install pytest
+      - run: pytest -q
+
+  # Trains the photo model, then uses the real container with the memory of Render's free plan.
+  container:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker build --target train -t train .
+      - run: docker build -t vehicle-ai .
+      - name: Draw new images that the model has not seen
+        run: |
+          mkdir photos && chmod 777 photos
+          docker run --rm -i -v "$PWD/photos:/photos" train python - <<'PY'
+          import random, sys
+          import numpy
+          sys.path.insert(0, "data/images")
+          import generate_dataset as g
+          random.seed(99); numpy.random.seed(99)
+          for name in g.DASHBOARD_CLASSES + g.DAMAGE_CLASSES:
+              draw = g.generate_dashboard_image if name in g.DASHBOARD_CLASSES else g.generate_damage_image
+              draw(name).save(f"/photos/{name}.png")
+          PY
+      - name: Start the site
+        run: |
+          docker run -d --name site -p 8000:10000 -e PORT=10000 --memory 512m --memory-swap 512m vehicle-ai
+          curl -sf --retry 30 --retry-delay 2 --retry-all-errors http://localhost:8000/health | tee /dev/stderr | jq -e '.photos'
+      - name: Describe problems
+        run: |
+          set -euo pipefail
+          ask() { curl -sf -d "{\"problem\":\"$1\"}" http://localhost:8000/api/diagnose | tee /dev/stderr | jq -e "$2" > /dev/null; }
+          curl -sf http://localhost:8000/ | grep -q "wrong with your car"
+          ask "brakes are grinding" '.type == "answer" and .urgency == "high"'
+          ask "brakes failed" '.type == "emergency"'
+          ask "hello" '.type == "unknown"'
+      - name: Send photos
+        run: |
+          set -euo pipefail
+          right=0
+          for photo in photos/*.png; do
+            name=$(basename "$photo" .png)
+            first=$(curl -sf --data-binary "@$photo" http://localhost:8000/api/photo | jq -r '.options[0].issue')
+            echo "$name -> $first"
+            if [ "$first" = "$name" ]; then right=$((right + 1)); fi
+          done
+          test "$right" -ge 10
+          test "$(curl -s -o /dev/null -w '%{http_code}' --data-binary @README.md http://localhost:8000/api/photo)" = 400
+      - name: Send large photos at the same time, and check that it stays within its memory
+        run: |
+          set -euo pipefail
+          docker run --rm -v "$PWD/photos:/photos" train python -c \
+            "from PIL import Image; Image.new('RGB', (5700, 4300), 'gray').save('/photos/large.jpg'); Image.new('RGB', (6000, 6000)).save('/photos/huge.png')"
+          for i in $(seq 6); do
+            curl -s -o /dev/null -w '%{http_code}\n' --data-binary @photos/large.jpg http://localhost:8000/api/photo > "status-$i" &
+          done
+          wait
+          cat status-*
+          test "$(cat status-* | grep -c 200)" = 6
+          test "$(curl -s -o /dev/null -w '%{http_code}' --data-binary @photos/huge.png http://localhost:8000/api/photo)" = 400
+          test "$(docker inspect -f '{{.State.Running}} {{.State.OOMKilled}} {{.RestartCount}}' site)" = "true false 0"
+          docker stats --no-stream site
+      - if: always()
+        run: docker logs site
