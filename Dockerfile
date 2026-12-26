@@ -20,5 +20,7 @@ COPY vision_model/cnn_from_scratch.py vision_model/
 COPY --from=train /app/model_checkpoints/cnn_scratch.pt model_checkpoints/
 USER vehicleai
 ENV HOST=0.0.0.0 PORT=8000 PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1
+# Give the memory of a finished photo back, instead of keeping some for every thread.
+ENV MALLOC_ARENA_MAX=1 MALLOC_MMAP_THRESHOLD_=1000000
 EXPOSE 8000
 CMD ["python", "app.py"]

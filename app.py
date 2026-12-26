@@ -25,7 +25,9 @@ PAGES = {
 MAX_JSON_BYTES = 8_000
 MAX_PROBLEM_CHARS = 500
 MAX_PHOTO_BYTES = 8_000_000
-photo_slot = threading.Lock()  # a decoded photo is big, so one at a time
+photo_uploads = threading.BoundedSemaphore(4)  # photos held in memory
+photo_decoding = threading.Lock()  # a decoded photo is bigger still, so one at a time
+PHOTO_WAIT_SECONDS = 30
 
 
 class Refused(Exception):
@@ -86,14 +88,18 @@ class Handler(BaseHTTPRequestHandler):
         return advisor.advise_problem(problem)
 
     def _photo(self):
-        data = self._body(MAX_PHOTO_BYTES)
-        with photo_slot:
-            try:
+        if not photo_uploads.acquire(timeout=PHOTO_WAIT_SECONDS):
+            raise Refused(503, "Too many photos right now. Please try again in a minute.")
+        try:
+            data = self._body(MAX_PHOTO_BYTES)
+            with photo_decoding:
                 return advisor.advise_photo(data)
-            except advisor.BadPhoto as error:
-                raise Refused(400, str(error)) from error
-            except advisor.PhotoModelMissing as error:
-                raise Refused(503, "Photos aren't available right now. Please describe the problem instead.") from error
+        except advisor.BadPhoto as error:
+            raise Refused(400, str(error)) from error
+        except advisor.PhotoModelMissing as error:
+            raise Refused(503, "Photos aren't available right now. Please describe the problem instead.") from error
+        finally:
+            photo_uploads.release()
 
     def _body(self, limit: int) -> bytes:
         length = self.headers.get("Content-Length", "")

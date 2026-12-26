@@ -62,31 +62,51 @@ jobs:
           done
           test "$right" -ge 10
           test "$(curl -s -o /dev/null -w '%{http_code}' --data-binary @README.md http://localhost:8000/api/photo)" = 400
+      - name: Prepare photos the same way as in training
+        run: |
+          docker run --rm -i -v "$PWD:/repo:ro" train python - <<'PY'
+          import sys
+          sys.path[:0] = ["/repo", "/app/vision_model"]
+          import advisor, torch
+          from PIL import Image
+          from torchvision import transforms
+          saved = dict(image_size=64, mean=[0.485, 0.456, 0.406], std=[0.229, 0.224, 0.225])
+          photo = Image.effect_noise((300, 200), 90).convert("RGB")
+          training = transforms.Compose([transforms.Resize((64, 64)), transforms.ToTensor(), transforms.Normalize(saved["mean"], saved["std"])])
+          assert torch.allclose(advisor._prepare(photo, saved)[0], training(photo), atol=1e-5)
+          PY
       - name: Send large photos at the same time, and check that it stays within its memory
         run: |
           set -euo pipefail
           docker run --rm -i -v "$PWD/photos:/photos" train python - <<'PY'
           from PIL import Image
           noise = Image.effect_noise((1000, 750), 90).convert("RGB")
-          for name in ("large.jpg", "large.webp"):
-              noise.resize((4600, 3450)).save(f"/photos/{name}", quality=60)
-          Image.new("RGBA", (4600, 3450), "gray").save("/photos/large.png")
+          big = noise.resize((4600, 3450))
+          big.save("/photos/large.jpg", quality=60)
+          big.save("/photos/large-progressive.jpg", quality=60, progressive=True)
+          noise.resize((2300, 1700)).save("/photos/large.webp", quality=60)
+          Image.new("RGBA", (2300, 1700), "gray").save("/photos/large.png")
           Image.new("RGB", (6000, 6000)).save("/photos/huge.png")
+          big.save("/photos/huge.webp", quality=60)
           PY
-          ls -l photos/large.* photos/huge.png
+          ls -l photos/large* photos/huge*
+          send() { curl -s -o /dev/null -w '%{http_code}\n' --data-binary "@photos/$1" http://localhost:8000/api/photo || true; }
+          memory() { docker exec site grep -E 'VmHWM|VmRSS' /proc/1/status 2> /dev/null | tr -s '\t\n ' ' ' || echo stopped; }
+          # The notices are shown on the run's page, also to people who can't open the log.
+          echo "::notice::before: $(memory)"
+          for photo in large.jpg large-progressive.jpg large.webp large.png huge.png huge.webp; do
+            echo "::notice::$photo: $(send $photo), $(memory)"
+          done
           for i in 1 2 3; do
-            for kind in jpg webp png; do
-              curl -s -o /dev/null -w '%{http_code}\n' --data-binary "@photos/large.$kind" http://localhost:8000/api/photo > "status-$kind-$i" &
+            for photo in large.jpg large-progressive.jpg large.webp large.png; do
+              send $photo > "status-$photo-$i" &
             done
           done
           wait
-          huge=$(curl -s -o /dev/null -w '%{http_code}' --data-binary @photos/huge.png http://localhost:8000/api/photo || true)
           state=$(docker inspect -f '{{.State.Running}} {{.State.OOMKilled}}' site)
-          peak=$(docker exec site cat /sys/fs/cgroup/memory.peak || echo unknown)
-          # Shown on the run's page, also to people who can't open the log.
-          echo "::notice::large: $(cat status-* | sort | uniq -c | xargs), huge: $huge, running and out of memory: $state, peak bytes: $peak"
-          test "$(cat status-* | grep -c 200)" = 9
-          test "$huge" = 400
+          echo "::notice::together: $(cat status-* | sort | uniq -c | xargs), running and out of memory: $state, $(memory)"
+          test "$(cat status-* | grep -c 200)" = 12
+          test "$(send huge.png) $(send huge.webp)" = "400 400"
           test "$state" = "true false"
       - if: always()
         run: docker logs site

@@ -108,6 +108,16 @@ def test_photo():
             assert call(port, "POST", "/api/photo", b"photo")[0] == 503
 
 
+def test_busy_with_photos():
+    with server() as port, replaced(app, "photo_uploads", threading.BoundedSemaphore(1)), replaced(app, "PHOTO_WAIT_SECONDS", 0.1):
+        with replaced(advisor, "rank_photo", lambda data: ["battery_light"]):
+            with app.photo_uploads:
+                assert call(port, "POST", "/api/photo", b"photo")[0] == 503
+            for _ in range(3):  # every request gives its place back, also a refused one
+                assert call(port, "POST", "/api/photo", headers={"Content-Length": "9000000"})[0] == 413
+                assert call(port, "POST", "/api/photo", b"photo")[0] == 200
+
+
 def test_unexpected_errors_stay_private():
     def broken(text):
         raise RuntimeError("secret detail")

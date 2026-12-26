@@ -23,7 +23,10 @@ import matcher
 
 HERE = Path(__file__).parent
 PHOTO_MODEL_PATH = HERE / "model_checkpoints" / "cnn_scratch.pt"
-MAX_PHOTO_PIXELS = 16_000_000  # decoding a bigger one could use up a small server's memory
+# Bigger pictures could use up a small server's memory. A JPEG can be shrunk while it is
+# decoded, but a PNG or WebP has to be unpacked completely first.
+MAX_JPEG_PIXELS = 16_000_000
+MAX_DECODED_PIXELS = 4_000_000
 WORKING_SIZE = (1024, 1024)
 PHOTO_OPTIONS = 3
 
@@ -72,7 +75,6 @@ def load_photo_model():
             if not PHOTO_MODEL_PATH.exists():
                 raise PhotoModelMissing("No photo model. Run: python vision_model/train.py --cnn-only")
             import torch
-            from torchvision import transforms
             sys.path.insert(0, str(HERE / "vision_model"))
             from cnn_from_scratch import SimpleCNN
 
@@ -82,13 +84,19 @@ def load_photo_model():
             model = SimpleCNN(num_classes=len(saved["class_names"]), image_size=size)
             model.load_state_dict(saved["model_state"])
             model.eval()
-            prepare = transforms.Compose([
-                transforms.Resize((size, size)),
-                transforms.ToTensor(),
-                transforms.Normalize(mean=saved["mean"], std=saved["std"]),
-            ])
-            _photo_model = (model, prepare, saved["class_names"])
+            _photo_model = (model, saved)
     return _photo_model
+
+
+def _prepare(photo, saved):
+    """The same steps as vision_model/dataset.py, without torchvision, which needs a lot of memory."""
+    import numpy as np
+    import torch
+    from PIL import Image
+    size = saved["image_size"]
+    pixels = np.asarray(photo.resize((size, size), Image.Resampling.BILINEAR), dtype=np.float32) / 255
+    pixels = (pixels - np.array(saved["mean"], dtype=np.float32)) / np.array(saved["std"], dtype=np.float32)
+    return torch.from_numpy(pixels.transpose(2, 0, 1).copy()).unsqueeze(0)
 
 
 def rank_photo(data: bytes) -> list:
@@ -96,9 +104,12 @@ def rank_photo(data: bytes) -> list:
     from PIL import Image, ImageOps
     try:
         with Image.open(io.BytesIO(data), formats=["JPEG", "PNG", "WEBP"]) as image:
-            if image.width * image.height > MAX_PHOTO_PIXELS:
-                raise BadPhoto("That photo is too large. Please use one under 16 megapixels.")
-            image.thumbnail(WORKING_SIZE)  # shrink before anything copies the full-size picture
+            if image.width * image.height > MAX_JPEG_PIXELS:
+                raise BadPhoto("That photo is too large. Please use a JPEG under 16 megapixels.")
+            image.draft(None, WORKING_SIZE)  # a JPEG will decode at a reduced size; others are unchanged
+            if image.width * image.height > MAX_DECODED_PIXELS:
+                raise BadPhoto("That photo is too large. Please use a JPEG, or a picture under 4 megapixels.")
+            image.thumbnail(WORKING_SIZE)
             photo = ImageOps.exif_transpose(image).convert("RGB")
     except BadPhoto:
         raise
@@ -106,10 +117,10 @@ def rank_photo(data: bytes) -> list:
         raise BadPhoto("That file isn't a photo we can read. Please use a JPEG, PNG or WebP.") from error
 
     import torch
-    model, prepare, class_names = load_photo_model()
+    model, saved = load_photo_model()
     with _photo_lock, torch.inference_mode():
-        scores = model(prepare(photo).unsqueeze(0))[0]
-    return [class_names[i] for i in scores.argsort(descending=True).tolist()]
+        scores = model(_prepare(photo, saved))[0]
+    return [saved["class_names"][i] for i in scores.argsort(descending=True).tolist()]
 
 
 def advise_photo(data: bytes) -> dict:
