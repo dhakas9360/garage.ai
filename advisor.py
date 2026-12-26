@@ -23,7 +23,8 @@ import matcher
 
 HERE = Path(__file__).parent
 PHOTO_MODEL_PATH = HERE / "model_checkpoints" / "cnn_scratch.pt"
-MAX_PHOTO_PIXELS = 25_000_000  # decoding a bigger one could use up a small server's memory
+MAX_PHOTO_PIXELS = 16_000_000  # decoding a bigger one could use up a small server's memory
+WORKING_SIZE = (1024, 1024)
 PHOTO_OPTIONS = 3
 
 
@@ -96,7 +97,8 @@ def rank_photo(data: bytes) -> list:
     try:
         with Image.open(io.BytesIO(data), formats=["JPEG", "PNG", "WEBP"]) as image:
             if image.width * image.height > MAX_PHOTO_PIXELS:
-                raise BadPhoto("That photo is too large. Please use one under 25 megapixels.")
+                raise BadPhoto("That photo is too large. Please use one under 16 megapixels.")
+            image.thumbnail(WORKING_SIZE)  # shrink before anything copies the full-size picture
             photo = ImageOps.exif_transpose(image).convert("RGB")
     except BadPhoto:
         raise

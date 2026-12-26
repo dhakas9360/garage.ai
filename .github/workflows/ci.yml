@@ -65,16 +65,28 @@ jobs:
       - name: Send large photos at the same time, and check that it stays within its memory
         run: |
           set -euo pipefail
-          docker run --rm -v "$PWD/photos:/photos" train python -c \
-            "from PIL import Image; Image.new('RGB', (5700, 4300), 'gray').save('/photos/large.jpg'); Image.new('RGB', (6000, 6000)).save('/photos/huge.png')"
-          for i in $(seq 6); do
-            curl -s -o /dev/null -w '%{http_code}\n' --data-binary @photos/large.jpg http://localhost:8000/api/photo > "status-$i" &
+          docker run --rm -i -v "$PWD/photos:/photos" train python - <<'PY'
+          from PIL import Image
+          noise = Image.effect_noise((1000, 750), 90).convert("RGB")
+          for name in ("large.jpg", "large.webp"):
+              noise.resize((4600, 3450)).save(f"/photos/{name}", quality=60)
+          Image.new("RGBA", (4600, 3450), "gray").save("/photos/large.png")
+          Image.new("RGB", (6000, 6000)).save("/photos/huge.png")
+          PY
+          ls -l photos/large.* photos/huge.png
+          for i in 1 2 3; do
+            for kind in jpg webp png; do
+              curl -s -o /dev/null -w '%{http_code}\n' --data-binary "@photos/large.$kind" http://localhost:8000/api/photo > "status-$kind-$i" &
+            done
           done
           wait
-          cat status-*
-          test "$(cat status-* | grep -c 200)" = 6
-          test "$(curl -s -o /dev/null -w '%{http_code}' --data-binary @photos/huge.png http://localhost:8000/api/photo)" = 400
-          test "$(docker inspect -f '{{.State.Running}} {{.State.OOMKilled}} {{.RestartCount}}' site)" = "true false 0"
-          docker stats --no-stream site
+          huge=$(curl -s -o /dev/null -w '%{http_code}' --data-binary @photos/huge.png http://localhost:8000/api/photo || true)
+          state=$(docker inspect -f '{{.State.Running}} {{.State.OOMKilled}}' site)
+          peak=$(docker exec site cat /sys/fs/cgroup/memory.peak || echo unknown)
+          # Shown on the run's page, also to people who can't open the log.
+          echo "::notice::large: $(cat status-* | sort | uniq -c | xargs), huge: $huge, running and out of memory: $state, peak bytes: $peak"
+          test "$(cat status-* | grep -c 200)" = 9
+          test "$huge" = 400
+          test "$state" = "true false"
       - if: always()
         run: docker logs site

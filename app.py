@@ -25,7 +25,7 @@ PAGES = {
 MAX_JSON_BYTES = 8_000
 MAX_PROBLEM_CHARS = 500
 MAX_PHOTO_BYTES = 8_000_000
-photo_slots = threading.BoundedSemaphore(2)  # a decoded photo is big, so only a few at a time
+photo_slot = threading.Lock()  # a decoded photo is big, so one at a time
 
 
 class Refused(Exception):
@@ -87,7 +87,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def _photo(self):
         data = self._body(MAX_PHOTO_BYTES)
-        with photo_slots:
+        with photo_slot:
             try:
                 return advisor.advise_photo(data)
             except advisor.BadPhoto as error:
